@@ -9,6 +9,7 @@ dependencies = [
     "jsonlines>=4.0.0",
     "loguru>=0.7.3",
     "nni==2.7",
+    "pillow>=13.0.0",
     "pyarrow>=19.0.1",
     "pyrootutils>=1.0.4",
     "torch>=2.6.0",
