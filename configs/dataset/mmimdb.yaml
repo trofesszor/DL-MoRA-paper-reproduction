@@ -3,7 +3,7 @@ name: mmimdb
 data_dir: datasets/mmimdb
 num_classes: 23
 multi_label: true
-metric: f1_score
+metric: f1_macro
 
 missing:
   type: both

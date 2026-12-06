@@ -19,3 +19,8 @@ dependencies = [
     "transformers>=4.49.0",
     "typeguard<3",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

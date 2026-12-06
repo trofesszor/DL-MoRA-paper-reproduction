@@ -224,3 +224,14 @@ __marimo__/
 
 # Dataset files
 datasets/
+
+# Training outputs
+outputs/
+
+# Model checkpoints
+*.pt
+*.pth
+*.ckpt
+
+# TensorBoard
+runs/
