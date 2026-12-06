@@ -1,0 +1,25 @@
+defaults:
+  - dataset: hatememes
+  - _self_
+
+training:
+  epochs: 10
+  learning_rate: 0.0001
+  weight_decay: 0.01
+  optimizer_name: adamw
+  scheduler_name: cosine
+  warmup_ratio: 0.1
+  seed: 42
+  early_stopping_patience: 3
+  batch_size: 32
+  num_workers: 0
+
+model:
+  start_layer: 10
+  rank: 4
+  alpha: 0.01
+  dropout: 0.1
+
+runtime:
+  device: null
+  use_amp: true

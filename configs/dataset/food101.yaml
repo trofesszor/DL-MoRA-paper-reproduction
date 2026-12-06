@@ -1,0 +1,10 @@
+
+name: food101
+data_dir: datasets/Food101
+num_classes: 101
+multi_label: false
+metric: accuracy
+
+missing:
+  type: both
+  ratio: 0.7

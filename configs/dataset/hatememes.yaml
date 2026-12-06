@@ -1,0 +1,10 @@
+
+name: hatememes
+data_dir: datasets/hateful_memes
+num_classes: 2
+multi_label: false
+metric: auroc
+
+missing:
+  type: both
+  ratio: 0.7

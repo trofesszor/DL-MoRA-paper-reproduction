@@ -1,0 +1,10 @@
+
+name: mmimdb
+data_dir: datasets/mmimdb
+num_classes: 23
+multi_label: true
+metric: f1_score
+
+missing:
+  type: both
+  ratio: 0.7
