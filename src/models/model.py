@@ -12,8 +12,8 @@ class MoRAModel(nn.Module):
         clip_model: nn.Module,
         num_classes: int,
         start_layer: int = 10,
-        rank: int = 4,
-        alpha: float = 0.01,
+        rank: int = 8,
+        alpha: float = 0.1,
         dropout: float = 0.1,
         embedding_dim: int = 512,
     ):

@@ -17,7 +17,7 @@ class SharedMoRAParameters(nn.Module):
         self,
         text_dim: int,
         vision_dim: int,
-        rank: int = 4,
+        rank: int = 8,
     ):
         super().__init__()
 
@@ -47,8 +47,8 @@ class MoRALinear(nn.Module):
         linear: nn.Linear,
         shared_params: SharedMoRAParameters,
         modality: str,
-        alpha: float = 0.01,
-        rank: int = 4,
+        alpha: float = 0.1,
+        rank: int = 8,
         dropout: float = 0.1,
     ):
         super().__init__()
@@ -194,8 +194,8 @@ class MoRALinear(nn.Module):
 def inject_mora_layers(
     clip_model: nn.Module,
     start_layer: int = 10,
-    rank: int = 4,
-    alpha: float = 0.01,
+    rank: int = 8,
+    alpha: float = 0.1,
     dropout: float = 0.1,
 ):
     """
@@ -227,17 +227,17 @@ def inject_mora_layers(
         text_attention = text_layers[layer_idx].self_attn
 
         # Obtain the original projection layers.
-        vision_q = vision_attention.q_proj
-        text_q = text_attention.q_proj
+        vision_k = vision_attention.k_proj
+        text_k = text_attention.k_proj
 
         # Create one shared parameter set for this Transformer layer.
         shared_params = SharedMoRAParameters(
-            text_dim=text_q.in_features,
-            vision_dim=vision_q.in_features,
+            text_dim=text_k.in_features,
+            vision_dim=vision_k.in_features,
             rank=rank,
         ).to(
-            device=vision_q.weight.device,
-            dtype=vision_q.weight.dtype,
+            device=vision_k.weight.device,
+            dtype=vision_k.weight.dtype,
         )
 
         # Replace Q and V projections in both modalities.
@@ -245,7 +245,7 @@ def inject_mora_layers(
             (vision_attention, "vision"),
             (text_attention, "text"),
         ]:
-            for projection_name in ["q_proj", "v_proj"]:
+            for projection_name in ["k_proj", "v_proj"]:
 
                 original_linear = getattr(
                     attention,
