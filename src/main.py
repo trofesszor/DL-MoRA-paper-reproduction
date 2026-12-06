@@ -14,6 +14,9 @@ from src.evaluation.evaluator import EvaluationConfig, Evaluator
 from src.evaluation.metrics import get_dataset_spec
 from src.utils.checkpoint import load_checkpoint
 
+import json
+import torch
+
 
 def check_data(cfg, processor):
     """Check all dataset splits without loading the CLIP model."""
@@ -138,13 +141,31 @@ def main(cfg: DictConfig):
         path=result.checkpoint_path,
         map_location=device,
     )
-
-    # Get the dataset's evaluation metrics.
+    
+    # Select evaluation metrics based on the dataset type.
     dataset_spec = get_dataset_spec(dataset_name)
+
+    if dataset_spec is None:
+        raise ValueError(f"Unknown dataset: {dataset_name}")
+
     eval_metrics = list(dataset_spec.default_metrics)
 
-    if cfg.dataset.metric not in eval_metrics:
-        eval_metrics.append(cfg.dataset.metric)
+    # Add metrics common to all supported datasets.
+    for metric in ("precision_macro", "recall_macro"):
+        if metric not in eval_metrics:
+            eval_metrics.append(metric)
+
+    # Confusion matrix is only supported for single-label classification.
+    if not cfg.dataset.multi_label:
+        for metric in (
+            "accuracy",
+            "auroc",
+            "f1_macro",
+            "confusion_matrix",
+        ):
+            if metric not in eval_metrics:
+                eval_metrics.append(metric)
+
 
     # Evaluate on the test split.
     test_config = EvaluationConfig(
@@ -154,6 +175,7 @@ def main(cfg: DictConfig):
         multi_label=cfg.dataset.multi_label,
         device=str(device),
         use_amp=cfg.runtime.use_amp,
+        return_predictions=True,
     )
 
     evaluator = Evaluator()
@@ -164,10 +186,49 @@ def main(cfg: DictConfig):
         config=test_config,
     )
 
+    # Create output directory.
+    output_dir = Path("outputs") / dataset_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save test metrics as JSON.
+    results_path = output_dir / "test_results.json"
+
+    results_payload = {
+        "dataset": dataset_name,
+        "seed": cfg.training.seed,
+        "best_epoch": result.best_epoch + 1,
+        "best_validation_metric": result.best_val_metric,
+        "test_metrics": test_result.metrics,
+    }
+
+    with results_path.open("w", encoding="utf-8") as f:
+        json.dump(results_payload, f, indent=4, ensure_ascii=False)
+
+    # Save raw predictions and ground-truth labels.
+    predictions_path = output_dir / "test_predictions.pt"
+
+    torch.save(
+        {
+            "logits": test_result.predictions,
+            "targets": test_result.targets,
+        },
+        predictions_path,
+    )
+
+    # Print final results.
     print("\nFinal test results:")
 
     for metric_name, metric_value in test_result.metrics.items():
-        print(f"{metric_name}: {metric_value:.4f}")
+        if isinstance(metric_value, list):
+            print(f"{metric_name}:")
+            for row in metric_value:
+                print(f"  {row}")
+        else:
+            print(f"{metric_name}: {metric_value:.4f}")
+
+    print(f"\nResults saved to: {results_path}")
+    print(f"Predictions saved to: {predictions_path}")
+
 
 
 if __name__ == "__main__":

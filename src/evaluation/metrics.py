@@ -1,7 +1,14 @@
 from dataclasses import dataclass
 
 import torch
-from torchmetrics.functional import accuracy, auroc, f1_score
+from torchmetrics.functional import (
+    accuracy,
+    auroc,
+    confusion_matrix,
+    f1_score,
+    precision,
+    recall,
+)
 
 
 @dataclass
@@ -65,12 +72,21 @@ def _is_single_logit_binary(logits, multi_label):
     return logits.ndim == 1 or (logits.ndim == 2 and logits.shape[-1] == 1)
 
 
-def compute_metric(metric_name, logits, targets, num_classes=None, multi_label=None, threshold=0.5):
-    #compute one metric from raw logits and targets (returns 0..1 float)
+def compute_metric(
+    metric_name,
+    logits,
+    targets,
+    num_classes=None,
+    multi_label=None,
+    threshold=0.5,
+):
+    """Compute one metric from raw logits and targets."""
     logits = logits.detach().cpu().float()
     targets = targets.detach().cpu()
 
-    num_classes, multi_label = _infer_task_info(logits, targets, num_classes, multi_label)
+    num_classes, multi_label = _infer_task_info(
+        logits, targets, num_classes, multi_label
+    )
     key = metric_name.strip().lower()
 
     if key in ("accuracy", "acc", "top1_accuracy"):
@@ -108,10 +124,18 @@ def compute_metric(metric_name, logits, targets, num_classes=None, multi_label=N
                 average="macro",
             )
         elif _is_single_logit_binary(logits, multi_label):
-            val = auroc(torch.sigmoid(logits.view(-1)), targets.long().view(-1), task="binary")
+            val = auroc(
+                torch.sigmoid(logits.view(-1)),
+                targets.long().view(-1),
+                task="binary",
+            )
         elif num_classes == 2:
-            probs = torch.softmax(logits, dim=-1)[:, 1]   #prob of class 1
-            val = auroc(probs, targets.long().view(-1), task="binary")
+            probs = torch.softmax(logits, dim=-1)[:, 1]
+            val = auroc(
+                probs,
+                targets.long().view(-1),
+                task="binary",
+            )
         else:
             probs = torch.softmax(logits, dim=-1)
             val = auroc(
@@ -122,44 +146,76 @@ def compute_metric(metric_name, logits, targets, num_classes=None, multi_label=N
             )
         return float(val.item())
 
-    if key in ("f1_macro", "f1_score", "macro_f1", "f1_micro", "micro_f1", "f1_weighted", "f1"):
-        if key in ("f1_micro", "micro_f1"):
-            avg = "micro"
-        elif key == "f1_weighted":
-            avg = "weighted"
+    if key.startswith(("precision", "recall", "f1")) or key in (
+        "macro_f1",
+        "micro_f1",
+    ):
+        if key.startswith("precision"):
+            metric_fn = precision
+        elif key.startswith("recall"):
+            metric_fn = recall
         else:
-            avg = "macro"
+            metric_fn = f1_score
+
+        if "micro" in key:
+            average = "micro"
+        elif "weighted" in key:
+            average = "weighted"
+        else:
+            average = "macro"
 
         if multi_label:
-            #apply sigmoid manually so logits in [0, 1] still work properly
-            val = f1_score(
+            val = metric_fn(
                 torch.sigmoid(logits),
                 targets.long(),
                 task="multilabel",
                 num_labels=num_classes,
-                average=avg,
+                average=average,
                 threshold=threshold,
             )
         elif _is_single_logit_binary(logits, multi_label):
-            val = f1_score(
+            val = metric_fn(
                 torch.sigmoid(logits.view(-1)),
                 targets.long().view(-1),
                 task="binary",
                 threshold=threshold,
             )
         else:
-            val = f1_score(
+            val = metric_fn(
                 logits,
                 targets.long().view(-1),
                 task="multiclass",
                 num_classes=num_classes,
-                average=avg,
+                average=average,
             )
         return float(val.item())
 
+    if key in ("confusion_matrix", "confmat"):
+        if multi_label:
+            raise ValueError(
+                "Confusion matrix is not supported for multi-label datasets."
+            )
+
+        if _is_single_logit_binary(logits, multi_label):
+            predictions = (torch.sigmoid(logits.view(-1)) >= threshold).long()
+            task = "binary"
+        else:
+            predictions = logits.argmax(dim=-1)
+            task = "multiclass"
+
+        matrix = confusion_matrix(
+            predictions,
+            targets.long().view(-1),
+            task=task,
+            num_classes=num_classes,
+        )
+        return matrix.tolist()
+
     raise ValueError(
         f"Unsupported metric '{metric_name}'. "
-        "Supported: accuracy, auroc, f1_macro, f1_score, f1_micro, f1_weighted."
+        "Supported: accuracy, auroc, precision_macro/micro/weighted, "
+        "recall_macro/micro/weighted, f1_macro/micro/weighted, "
+        "confusion_matrix."
     )
 
 
@@ -172,10 +228,12 @@ def compute_metrics(
     multi_label=None,
     threshold=0.5,
 ):
-    #compute all requested metrics and return them in a dict
+    """Compute all requested metrics and return them in a dictionary."""
     spec = get_dataset_spec(dataset_name) if dataset_name is not None else None
+
     if num_classes is None and spec is not None:
         num_classes = spec.num_classes
+
     if multi_label is None and spec is not None:
         multi_label = spec.multi_label
 

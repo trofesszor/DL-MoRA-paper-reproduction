@@ -23,6 +23,8 @@ from .losses import build_loss, compute_loss
 from .optimizer import build_optimizer
 from .scheduler import build_scheduler
 
+import json
+
 
 @dataclass
 class TrainingConfig:
@@ -256,6 +258,25 @@ class Trainer:
                         "lr": current_lr,
                         "epoch_time_sec": round(epoch_time, 4),
                     }
+                )
+
+                # Save training history after every completed epoch.
+                history_path = ckpt_dir / "history.json"
+
+                with history_path.open("w", encoding="utf-8") as f:
+                    json.dump(history, f, indent=4, ensure_ascii=False)
+
+                # Save the latest model state for recovery.
+                save_checkpoint(
+                    model=model,
+                    path=ckpt_dir / "last_checkpoint.pt",
+                    epoch=epoch,
+                    best_val_metric=early_stopping.best_score,
+                    metrics=val_metrics or {},
+                    config=config,
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    trainable_only=config.save_trainable_only,
                 )
 
                 if should_stop:
