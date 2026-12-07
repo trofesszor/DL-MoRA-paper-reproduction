@@ -227,17 +227,17 @@ def inject_mora_layers(
         text_attention = text_layers[layer_idx].self_attn
 
         # Obtain the original projection layers.
-        vision_k = vision_attention.k_proj
-        text_k = text_attention.k_proj
+        vision_q = vision_attention.q_proj
+        text_q = text_attention.q_proj
 
         # Create one shared parameter set for this Transformer layer.
         shared_params = SharedMoRAParameters(
-            text_dim=text_k.in_features,
-            vision_dim=vision_k.in_features,
+            text_dim=text_q.in_features,
+            vision_dim=vision_q.in_features,
             rank=rank,
         ).to(
-            device=vision_k.weight.device,
-            dtype=vision_k.weight.dtype,
+            device=vision_q.weight.device,
+            dtype=vision_q.weight.dtype,
         )
 
         # Replace Q and V projections in both modalities.
@@ -245,7 +245,7 @@ def inject_mora_layers(
             (vision_attention, "vision"),
             (text_attention, "text"),
         ]:
-            for projection_name in ["k_proj", "v_proj"]:
+            for projection_name in ["q_proj", "v_proj"]:
 
                 original_linear = getattr(
                     attention,

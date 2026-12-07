@@ -3,21 +3,22 @@ defaults:
   - _self_
 
 training:
-  epochs: 5
+  epochs: 20
   learning_rate: 0.01
-  weight_decay: 0.1
+  weight_decay: 0.02
   optimizer_name: adamw
   scheduler_name: cosine
   warmup_ratio: 0.1
-  seed: 42
+  seed: 43
   early_stopping_patience: 20
   batch_size: 16
+  gradient_accumulation_steps: 16
   num_workers: 8
 
 model:
   start_layer: 10
-  rank: 8
-  alpha: 0.1
+  rank: 4
+  alpha: 0.001
   dropout: 0.1
 
 runtime:

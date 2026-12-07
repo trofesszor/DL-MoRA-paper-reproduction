@@ -54,6 +54,7 @@ class TrainingConfig:
     use_amp: bool = True
     betas: tuple[float, float] = (0.9, 0.98)
     eps: float = 1e-8
+    gradient_accumulation_steps: int = 1
     grad_clip_norm: float | None = None
     log_interval: int = 100
     save_trainable_only: bool = True
@@ -156,7 +157,12 @@ class Trainer:
                 betas=config.betas,
                 eps=config.eps,
             )
-            total_steps = len(train_loader) * config.epochs
+            accumulation_steps = config.gradient_accumulation_steps
+
+            if accumulation_steps < 1:
+                raise ValueError("gradient_accumulation_steps must be >= 1")
+
+            total_steps = math.ceil(len(train_loader) / accumulation_steps) * config.epochs
             scheduler = build_scheduler(
                 optimizer=optimizer,
                 scheduler_name=config.scheduler_name,
@@ -331,51 +337,84 @@ class Trainer:
         config,
         epoch,
     ):
-        #run one training epoch and return average loss
+        # Run one training epoch with gradient accumulation.
         model.train()
         loss_meter = AverageMeter("train_loss")
+
         num_batches = len(loader)
+        accumulation_steps = config.gradient_accumulation_steps
+
+        optimizer.zero_grad(set_to_none=True)
 
         for step, batch in enumerate(loader, start=1):
             batch_on_device = move_batch_to_device(batch, device)
             labels = extract_labels(batch_on_device)
 
-            optimizer.zero_grad(set_to_none=True)   #zero grads
+            # Determine the size of the current accumulation group.
+            group_start = (
+                ((step - 1) // accumulation_steps) * accumulation_steps
+            )
+            group_size = min(
+                accumulation_steps,
+                num_batches - group_start,
+            )
+
+            # Update weights after a complete group or the final batch.
+            should_update = (
+                step % accumulation_steps == 0
+                or step == num_batches
+            )
 
             with autocast(device_type="cuda", enabled=amp_enabled):
-                output = model(batch_on_device)     #forward pass
+                output = model(batch_on_device)
                 logits = extract_logits(output)
-                loss = compute_loss(loss_fn, logits, labels)   #compute loss
+                loss = compute_loss(loss_fn, logits, labels)
 
             if not math.isfinite(loss.item()):
                 raise FloatingPointError(
-                    f"Training diverged: loss is {loss.item()} at epoch {epoch + 1}, step {step}."
+                    f"Training diverged: loss is {loss.item()} "
+                    f"at epoch {epoch + 1}, step {step}."
                 )
 
-            if amp_enabled:
-                scale_before = scaler.get_scale()
-                scaler.scale(loss).backward()       #backward pass
-                if config.grad_clip_norm is not None:
-                    scaler.unscale_(optimizer)
-                    torch.nn.utils.clip_grad_norm_(
-                        list(model.get_trainable_parameters()),
-                        max_norm=config.grad_clip_norm,
-                    )
-                scaler.step(optimizer)              #update weights
-                scaler.update()
-                optimizer_stepped = scaler.get_scale() >= scale_before
-            else:
-                loss.backward()                     #backward pass
-                if config.grad_clip_norm is not None:
-                    torch.nn.utils.clip_grad_norm_(
-                        list(model.get_trainable_parameters()),
-                        max_norm=config.grad_clip_norm,
-                    )
-                optimizer.step()                    #update weights
-                optimizer_stepped = True
+            # Average the gradients across the accumulation group.
+            scaled_loss = loss / group_size
 
-            if scheduler is not None and optimizer_stepped:
-                scheduler.step()
+            if amp_enabled:
+                scaler.scale(scaled_loss).backward()
+
+                if should_update:
+                    if config.grad_clip_norm is not None:
+                        scaler.unscale_(optimizer)
+                        torch.nn.utils.clip_grad_norm_(
+                            list(model.get_trainable_parameters()),
+                            max_norm=config.grad_clip_norm,
+                        )
+
+                    scale_before = scaler.get_scale()
+                    scaler.step(optimizer)
+                    scaler.update()
+
+                    optimizer_stepped = (
+                        scaler.get_scale() >= scale_before
+                    )
+            else:
+                scaled_loss.backward()
+
+                if should_update:
+                    if config.grad_clip_norm is not None:
+                        torch.nn.utils.clip_grad_norm_(
+                            list(model.get_trainable_parameters()),
+                            max_norm=config.grad_clip_norm,
+                        )
+
+                    optimizer.step()
+                    optimizer_stepped = True
+
+            if should_update:
+                if scheduler is not None and optimizer_stepped:
+                    scheduler.step()
+
+                optimizer.zero_grad(set_to_none=True)
 
             loss_meter.update(loss.item(), n=len(labels))
 
@@ -384,7 +423,10 @@ class Trainer:
                 logger.info(
                     f"Epoch {epoch + 1:2d}/{config.epochs} "
                     f"[{step}/{num_batches}] "
-                    f"loss={loss_meter.val:.4f} (avg={loss_meter.avg:.4f}) lr={lr:.6g}"
+                    f"loss={loss_meter.val:.4f} "
+                    f"(avg={loss_meter.avg:.4f}) lr={lr:.6g}"
                 )
 
         return loss_meter.avg
+
+

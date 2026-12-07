@@ -119,6 +119,7 @@ def main(cfg: DictConfig):
         val_metric=cfg.dataset.metric,
         device=str(device),
         use_amp=cfg.runtime.use_amp,
+        gradient_accumulation_steps=cfg.training.gradient_accumulation_steps,
     )
 
     trainer = Trainer()
